@@ -1,0 +1,1497 @@
+"""
+================================================================================
+DecodeLabs — Password Security Suite — RED/BLACK EDITION (FIXED)
+================================================================================
+"""
+
+import customtkinter as ctk
+from tkinter import filedialog, messagebox
+import secrets
+import string
+import math
+import hashlib
+import urllib.request
+import urllib.error
+from datetime import datetime
+import sqlite3
+import threading
+from pathlib import Path
+
+# ---------- Appearance ----------
+ctk.set_appearance_mode("dark")
+
+RED_BLACK = {
+    "bg": "#0a0a0a",
+    "fg": "#ff2222",
+    "fg_dim": "#880000",
+    "fg_glow": "#ff6666",
+    "frame": "#1a0505",
+    "border": "#440000",
+    "accent": "#cc0000",
+    "accent_hover": "#ff3333",
+    "success": "#ff2222",
+    "danger": "#ff0044",
+    "warning": "#ff8800",
+    "text": "#ff2222",
+    "text_secondary": "#880000",
+}
+
+# ---------- Database ----------
+DB_PATH = Path.home() / ".password_suite.db"
+
+def init_db():
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute('''CREATE TABLE IF NOT EXISTS history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    password TEXT NOT NULL,
+                    entropy REAL,
+                    strength TEXT,
+                    created_at TEXT
+                )''')
+    c.execute('''CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT
+                )''')
+    conn.commit()
+    conn.close()
+
+def save_password_to_history(password, entropy, strength):
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("INSERT INTO history (password, entropy, strength, created_at) VALUES (?, ?, ?, ?)",
+              (password, entropy, strength, datetime.now().isoformat()))
+    conn.commit()
+    conn.close()
+
+def get_history(limit=100):
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("SELECT password, entropy, strength, created_at FROM history ORDER BY id DESC LIMIT ?", (limit,))
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
+def clear_history():
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("DELETE FROM history")
+    conn.commit()
+    conn.close()
+
+# ---------- ENGINE ----------
+class PasswordEngine:
+    DEFAULT_WORDLIST = [
+        "abacus", "abdomen", "abdominal", "abide", "abiding", "ability", "ablaze", "able", "abnormal",
+        "abrasion", "abrasive", "abreast", "abridge", "abroad", "abruptly", "absence", "absentee",
+        "absolutely", "absorb", "absorbing", "abstract", "absurd", "abundance", "abusive", "accept",
+        "acceptable", "accessible", "accident", "acclaim", "acclimate", "accompany", "account",
+        "accuracy", "accurate", "accustom", "acetone", "achieve", "aching", "acid", "acorn",
+        "acquaint", "acquire", "acre", "acrobat", "acronym", "acting", "action", "activate",
+        "activator", "active", "activity", "actress", "actual", "actually", "adapter", "adaptor",
+        "added", "addict", "address", "adept", "adequate", "adhesive", "adjacent", "adjust",
+        "admiral", "adopt", "adore", "adorn", "adult", "advance", "advantage", "adventure",
+        "advert", "advice", "advise", "advocate", "affair", "affect", "affirm", "afford",
+        "afraid", "after", "afternoon", "afterward", "again", "against", "age", "agency",
+        "agenda", "agent", "agile", "agitate", "aglow", "ago", "agree", "agreement", "ahead",
+        "aim", "air", "aircraft", "airfare", "airport", "alarm", "album", "alcohol", "alert",
+        "alibi", "alien", "align", "alike", "alive", "allege", "allow", "almost", "alone",
+        "along", "aloof", "alphabet", "already", "also", "alter", "alternate", "alternative",
+        "altitude", "altogether", "amaze", "amber", "ambiguous", "ambition", "ambulance",
+        "amendment", "amount", "ancient", "anecdote", "angel", "anger", "angle", "angry",
+        "animal", "ankle", "announce", "annoy", "annual", "another", "answer", "antenna",
+        "anthem", "antique", "anxiety", "any", "anybody", "anyhow", "anymore", "anyone",
+        "anyplace", "anything", "anytime", "anyway", "anywhere", "apart", "apartment",
+        "appeal", "appear", "appetite", "apple", "applicable", "applause", "apply", "appoint",
+        "approach", "appropriate", "approve", "april", "apron", "area", "arena", "argue",
+        "arise", "arm", "armful", "armor", "army", "aroma", "around", "arrange", "arrest",
+        "arrive", "arrow", "art", "article", "artist", "as", "ash", "aside", "ask",
+        "asleep", "aspect", "assert", "assess", "asset", "assign", "assist", "assume",
+        "asthma", "astonish", "astronaut", "athlete", "atlas", "atmosphere", "atom",
+        "attach", "attack", "attempt", "attend", "attention", "attract", "auction",
+        "audience", "audio", "audit", "august", "aunt", "authentic", "author", "auto",
+        "autumn", "average", "avoid", "awake", "award", "aware", "away", "awesome",
+        "awful", "awkward", "axis", "baby", "bachelor", "back", "backup", "bacon",
+        "bad", "badge", "badly", "bag", "bake", "balance", "balcony", "ball", "ballet",
+        "balloon", "ban", "band", "bank", "bar", "barbecue", "bare", "bargain", "bark",
+        "barn", "barrel", "base", "basement", "basis", "basket", "bat", "batch", "bath",
+        "battle", "bay", "beach", "bead", "bean", "bear", "beard", "beast", "beat",
+        "beautiful", "beauty", "become", "bed", "bee", "beef", "before", "begin",
+        "behave", "behind", "believe", "bell", "belly", "belong", "below", "belt",
+        "bench", "bend", "beneath", "benefit", "berry", "beside", "best", "bet",
+        "better", "between", "beyond", "bicycle", "bid", "big", "bike", "bill",
+        "bin", "bind", "biology", "bird", "birth", "birthday", "bit", "bite", "black",
+        "blade", "blame", "bland", "blank", "blast", "blaze", "bleed", "blend",
+        "bless", "blind", "blink", "bliss", "blob", "block", "blood", "bloom",
+        "blouse", "blue", "bluff", "blunt", "blur", "blush", "board", "boast",
+        "boat", "body", "boil", "bold", "bolt", "bomb", "bond", "bone", "book",
+        "boom", "boost", "booth", "border", "bore", "borrow", "boss", "bother",
+        "bottle", "bottom", "bounce", "bow", "bowl", "box", "boy", "brain", "brake",
+        "branch", "brand", "brass", "brave", "bread", "break", "breed", "breeze",
+        "brick", "bridge", "brief", "bright", "bring", "brisk", "broad", "broke",
+        "broken", "bronze", "broom", "brother", "brown", "brush", "bubble", "bucket",
+        "budget", "build", "bulk", "bullet", "bunch", "burden", "bureau", "burn",
+        "burst", "bury", "bus", "bush", "business", "busy", "butter", "button",
+        "buy", "by", "cabin", "cabinet", "cable", "cake", "calculate", "call",
+        "calm", "camera", "camp", "can", "canal", "cancel", "cancer", "candidate",
+        "candle", "candy", "cannon", "canoe", "canvas", "canyon", "cap", "capable",
+        "capacity", "capital", "captain", "capture", "car", "carbon", "card", "care",
+        "career", "cargo", "carpet", "carry", "cart", "case", "cash", "cast", "castle",
+        "casual", "cat", "catalog", "catch", "category", "cattle", "caught", "cause",
+        "caution", "cave", "cease", "ceiling", "cell", "cement", "center", "century",
+        "certain", "certify", "chain", "chair", "chalk", "champion", "change", "chaos",
+        "chapter", "charge", "chase", "chat", "cheap", "check", "cheek", "cheer",
+        "cheese", "chef", "chemical", "chest", "chicken", "chief", "child", "chill",
+        "chin", "chip", "chocolate", "choice", "choose", "chop", "chosen", "chronic",
+        "church", "circle", "circus", "citizen", "city", "civil", "claim", "clap",
+        "clarify", "clash", "class", "clean", "clear", "clerk", "click", "cliff",
+        "climb", "cling", "clip", "clock", "clone", "close", "cloth", "cloud",
+        "club", "clue", "cluster", "clutch", "coach", "coal", "coast", "coat",
+        "code", "coffee", "cold", "collapse", "collar", "collect", "college", "color",
+        "column", "combine", "come", "comfort", "comic", "commit", "committee",
+        "common", "communicate", "company", "compete", "complain", "complex",
+        "concentrate", "concept", "concern", "conclude", "concrete", "condemn",
+        "condition", "conduct", "conference", "confess", "confident", "confirm",
+        "conflict", "conform", "confuse", "connect", "conscious", "consent",
+        "conserve", "consider", "consist", "constant", "construct", "consult",
+        "consume", "contact", "contain", "contest", "context", "continue", "contract",
+        "contribute", "control", "convenient", "convince", "cook", "cool", "copper",
+        "copy", "core", "corn", "correct", "cost", "cotton", "couch", "could",
+        "count", "counter", "country", "couple", "course", "court", "cousin",
+        "cover", "cow", "crack", "craft", "crane", "crash", "crawl", "crazy",
+        "cream", "create", "credit", "creep", "crew", "cricket", "crime", "crisp",
+        "critical", "cross", "crouch", "crowd", "crown", "crude", "cruel",
+        "crush", "cry", "crystal", "cube", "culture", "cup", "curb", "curious",
+        "curly", "current", "curtain", "curve", "cushion", "custom", "cute",
+        "cycle", "dad", "daily", "dairy", "damage", "damp", "dance", "danger",
+        "dark", "data", "date", "daughter", "dawn", "day", "dead", "deal",
+        "dear", "death", "debate", "debt", "decade", "december", "decide",
+        "declare", "decline", "decorate", "decrease", "dedicate", "deep",
+        "defeat", "defend", "define", "definite", "delay", "deliver", "demand",
+        "dentist", "deny", "department", "departure", "depend", "deposit",
+        "depth", "derive", "describe", "desert", "design", "desire", "desk",
+        "desperate", "destroy", "detail", "detect", "determine", "develop",
+        "device", "devote", "diagram", "diamond", "diary", "dice", "die",
+        "difference", "difficult", "dine", "dinner", "direct", "dirty",
+        "discover", "disease", "dish", "dismiss", "display", "distance",
+        "distinct", "distribute", "district", "divide", "divorce", "dizzy",
+        "doctor", "document", "dog", "doll", "dollar", "domain", "domestic",
+        "donate", "door", "double", "doubt", "down", "dozen", "draft",
+        "drag", "drain", "drake", "drama", "drank", "drape", "draw",
+        "dreadful", "dream", "dress", "dried", "drift", "drill", "drink",
+        "drive", "drop", "drove", "drum", "dry", "duck", "dull", "dump",
+        "duplicate", "during", "duty", "dwarf", "dynamic", "eager", "eagle",
+        "early", "earth", "easy", "eat", "echo", "economy", "edge",
+        "edit", "educate", "effect", "effective", "efficient", "effort",
+        "egg", "eight", "either", "elbow", "elder", "electric", "elegant",
+        "element", "elephant", "elevator", "else", "embassy", "emerge",
+        "emotional", "employ", "empty", "enable", "encourage", "end",
+        "endure", "energy", "engine", "enhance", "enjoy", "enormous",
+        "ensure", "enter", "entire", "entry", "envelope", "equal",
+        "equipment", "era", "erase", "erode", "error", "escape", "essay",
+        "essence", "estate", "eternal", "ethics", "evaluate", "even",
+        "event", "ever", "every", "everyone", "evidence", "evil",
+        "exact", "examine", "example", "exceed", "except", "exchange",
+        "exciting", "exclude", "excuse", "execute", "exercise", "exhibit",
+        "exist", "expand", "expect", "expense", "experience", "expert",
+        "explain", "explode", "explore", "export", "expose", "extend",
+        "extent", "extra", "extremely", "eye", "fabric", "face", "fact",
+        "factor", "factory", "faculty", "fade", "fail", "fair", "faith",
+        "fall", "false", "fame", "family", "famous", "fan", "fancy",
+        "fantasy", "far", "farm", "fashion", "fast", "fat", "fatal",
+        "father", "fault", "favor", "favorite", "fear", "feast", "feather",
+        "feature", "federal", "fee", "feed", "feel", "female", "fence",
+        "festival", "fetch", "fever", "few", "fiber", "fiction", "field",
+        "figure", "file", "film", "filter", "final", "find", "fine",
+        "finger", "finish", "fire", "firm", "first", "fish", "fit",
+        "fix", "flag", "flame", "flap", "flash", "flat", "flavor",
+        "fleet", "flesh", "flight", "fling", "float", "flood", "floor",
+        "flour", "flow", "flower", "fluid", "flush", "fly", "foam",
+        "focus", "fog", "fold", "follow", "food", "fool", "foot",
+        "for", "force", "forecast", "foreign", "forest", "forget",
+        "forgive", "fork", "form", "formal", "format", "former", "fortune",
+        "forward", "fossil", "foster", "found", "four", "fragile",
+        "frame", "free", "frequent", "fresh", "friend", "fright",
+        "fringe", "frog", "from", "front", "frozen", "fruit", "fuel",
+        "full", "fun", "function", "fund", "funny", "furniture",
+        "further", "future", "gain", "gallery", "game", "gang",
+        "gap", "garage", "garbage", "garden", "garlic", "gas", "gate",
+        "gather", "gauge", "gave", "gaze", "gear", "gene", "general",
+        "generate", "generous", "gentle", "genuine", "gesture", "get",
+        "giant", "gift", "gigantic", "girl", "give", "glad", "glance",
+        "glass", "glide", "global", "gloom", "glow", "glue", "go",
+        "goal", "goat", "god", "gold", "golden", "golf", "good",
+        "goose", "govern", "grab", "grace", "grade", "gradual", "grain",
+        "grand", "grant", "grape", "grass", "grateful", "grave",
+        "great", "green", "greet", "grid", "grief", "grill", "grin",
+        "grip", "grit", "ground", "group", "grow", "guard", "guess",
+        "guide", "guilty", "guitar", "gulf", "gun", "gym", "habit",
+        "hair", "half", "hall", "handle", "hang", "happen", "happy",
+        "harbor", "hard", "harm", "hat", "hate", "have", "head",
+        "health", "hear", "heart", "heavy", "heel", "height", "heir",
+        "held", "hell", "hello", "help", "hen", "her", "herd",
+        "here", "hero", "hers", "hide", "high", "hill", "him",
+        "hip", "hire", "history", "hit", "hobby", "hold", "hole",
+        "holiday", "holy", "home", "honey", "hood", "hook", "hope",
+        "horizon", "horn", "horse", "hospital", "host", "hotel",
+        "hour", "hover", "huge", "human", "humble", "humor", "hundred",
+        "hungry", "hunt", "hurricane", "hurry", "hurt", "husband",
+        "hybrid", "ice", "idea", "identify", "ignore", "image",
+        "imagine", "immune", "impact", "impair", "impose", "impress",
+        "improve", "impulse", "inch", "include", "income", "increase",
+        "incredible", "indicate", "individual", "indoor", "industry",
+        "inevitable", "influence", "inform", "initial", "inject",
+        "injure", "innocent", "innovate", "input", "inquiry", "insect",
+        "inside", "inspect", "inspire", "install", "instead", "insult",
+        "insure", "intact", "integrate", "intend", "intense", "interact",
+        "interest", "interior", "internal", "into", "introduce", "invest",
+        "invite", "involve", "iron", "island", "issue", "item", "itself",
+        "jacket", "jail", "jam", "jar", "jaw", "jeans", "jelly",
+        "jewel", "job", "join", "joke", "journal", "journey", "joy",
+        "judge", "juice", "july", "jump", "june", "jungle", "junior",
+        "just", "justice", "justify", "keen", "keep", "key", "kick",
+        "kid", "kill", "kind", "king", "kiss", "kitchen", "kite",
+        "knee", "knife", "knock", "knot", "know", "lab", "label",
+        "labor", "lace", "lack", "ladder", "lady", "lake", "lamp",
+        "land", "language", "large", "last", "late", "laugh", "launch",
+        "law", "lawn", "lazy", "lead", "leaf", "league", "lean",
+        "learn", "lease", "least", "leather", "leave", "left", "leg",
+        "legal", "leisure", "lemon", "lend", "length", "lens", "less",
+        "lesson", "let", "letter", "level", "liberty", "library", "license",
+        "lid", "lie", "life", "light", "like", "line", "link", "lion",
+        "liquid", "list", "listen", "litter", "little", "live", "lizard",
+        "load", "loan", "lobby", "local", "lock", "lodge", "lofty", "logic",
+        "logo", "lonely", "long", "look", "loop", "loose", "lord", "lose",
+        "loss", "lost", "lot", "loud", "love", "low", "luck", "lunch",
+        "lung", "machine", "macro", "magic", "magnet", "maid", "mail",
+        "main", "major", "make", "male", "mall", "man", "manage", "manner",
+        "manual", "manufacture", "map", "marathon", "march", "margin",
+        "mark", "market", "marriage", "master", "match", "mate", "material",
+        "math", "matter", "mature", "maximum", "may", "maybe", "mayor",
+        "meal", "mean", "measure", "meat", "mechanic", "medal", "media",
+        "medical", "meet", "melt", "member", "memory", "mental", "mentor",
+        "menu", "mere", "message", "metal", "method", "middle", "might",
+        "mild", "mile", "military", "milk", "mill", "mind", "mine",
+        "minor", "minute", "miracle", "mirror", "miss", "mist", "mix",
+        "mixture", "mobile", "model", "moderate", "modern", "modest",
+        "moment", "money", "month", "mood", "moon", "moral", "more",
+        "morning", "most", "mother", "motion", "motor", "mountain",
+        "mouse", "mouth", "move", "movie", "much", "mud", "multiple",
+        "muscle", "museum", "music", "must", "mutual", "myth", "nail",
+        "name", "narrow", "nation", "native", "nature", "near", "nearly",
+        "neck", "need", "needle", "negative", "neglect", "neither",
+        "nervous", "nest", "net", "network", "never", "new", "news",
+        "next", "nice", "night", "nine", "noble", "noise", "none",
+        "noon", "nor", "normal", "north", "nose", "not", "note",
+        "nothing", "notice", "novel", "now", "nowhere", "number",
+        "nurse", "nut", "object", "obtain", "obvious", "occupy",
+        "ocean", "october", "odd", "of", "off", "offer", "office",
+        "often", "oil", "okay", "old", "on", "once", "one", "only",
+        "open", "operate", "opinion", "opportunity", "oppose", "opposite",
+        "option", "or", "orange", "orbit", "order", "ordinary", "organ",
+        "original", "other", "otherwise", "ought", "our", "ourselves",
+        "out", "outline", "outside", "over", "overcome", "own", "package",
+        "page", "pain", "paint", "pair", "pale", "palm", "panel",
+        "panic", "paper", "parent", "park", "part", "particular", "party",
+        "pass", "past", "paste", "pat", "path", "patient", "pattern",
+        "pause", "pave", "pay", "peace", "peach", "peak", "peanut",
+        "pear", "peasant", "pen", "penalty", "pencil", "people", "pepper",
+        "per", "perceive", "perfect", "perform", "perhaps", "period",
+        "permit", "person", "persuade", "pet", "phase", "phone", "photo",
+        "physical", "pick", "picture", "piece", "pile", "pilot", "pin",
+        "pink", "pipe", "pitch", "pizza", "place", "plain", "plan",
+        "planet", "plant", "plastic", "plate", "platform", "play",
+        "please", "pledge", "plenty", "plenty", "plot", "plug", "plunge",
+        "plus", "pocket", "poem", "poetry", "point", "poison", "pole",
+        "police", "policy", "polish", "polite", "political", "poor",
+        "pop", "popular", "pork", "port", "portion", "portrait", "pose",
+        "positive", "possible", "post", "pot", "potato", "potential",
+        "pound", "pour", "power", "practice", "praise", "pray", "preach",
+        "precious", "predict", "prefer", "prepare", "present", "president",
+        "press", "pressure", "pretty", "prevent", "price", "pride",
+        "primary", "print", "priority", "prison", "private", "prize",
+        "proceed", "process", "produce", "professional", "professor",
+        "profit", "program", "progress", "project", "promise", "promote",
+        "proof", "property", "protect", "protest", "proud", "prove",
+        "provide", "public", "pull", "punch", "punish", "pupil", "purchase",
+        "pure", "purpose", "push", "put", "puzzle", "quality", "quantity",
+        "quarter", "queen", "question", "quick", "quiet", "quit", "quite",
+        "rabbit", "race", "rack", "radio", "rail", "rain", "raise",
+        "rank", "rare", "rate", "rather", "reach", "react", "read",
+        "ready", "real", "reality", "realize", "really", "reason",
+        "recall", "receive", "recent", "recipe", "recognize", "record",
+        "recover", "red", "reduce", "refer", "reflect", "reform",
+        "refuse", "region", "regular", "reject", "relate", "relax",
+        "release", "relief", "relieve", "rely", "remain", "remember",
+        "remind", "remote", "remove", "rent", "repair", "repeat", "replace",
+        "reply", "report", "represent", "request", "require", "rescue",
+        "research", "resist", "resolve", "resource", "respect", "respond",
+        "rest", "result", "retain", "retire", "return", "reveal", "review",
+        "revolution", "reward", "rhythm", "rice", "rich", "ride", "ridge",
+        "rifle", "right", "rigid", "ring", "riot", "ripe", "rise", "risk",
+        "ritual", "river", "road", "rob", "rock", "role", "roll", "romantic",
+        "roof", "room", "root", "rope", "rose", "rotate", "rough", "round",
+        "route", "routine", "row", "royal", "rub", "ruby", "rule", "run",
+        "rural", "sad", "saddle", "safe", "sail", "salad", "salary", "sale",
+        "salt", "same", "sample", "sand", "satisfy", "save", "say", "scale",
+        "scan", "scare", "scatter", "scene", "schedule", "scholar", "school",
+        "science", "scissors", "score", "scout", "scratch", "screen", "script",
+        "scroll", "sea", "search", "season", "seat", "second", "secret",
+        "section", "security", "see", "seed", "seek", "seem", "select",
+        "self", "sell", "senate", "senior", "sense", "sentence", "separate",
+        "series", "serious", "serve", "session", "set", "settle", "several",
+        "sex", "shade", "shadow", "shake", "shall", "shame", "shape", "share",
+        "sharp", "she", "sheep", "sheet", "shelf", "shell", "shelter", "shift",
+        "shine", "ship", "shirt", "shock", "shoe", "shoot", "shop", "shore",
+        "short", "shot", "should", "shoulder", "shout", "show", "shower",
+        "shut", "sick", "side", "sight", "sign", "signal", "silence", "silk",
+        "silly", "silver", "similar", "simple", "since", "sing", "sink",
+        "sir", "sister", "sit", "site", "situation", "size", "skate",
+        "ski", "skill", "skin", "sky", "slab", "slave", "sleep", "slice",
+        "slide", "slight", "slim", "slip", "slow", "small", "smart", "smell",
+        "smile", "smoke", "smooth", "snake", "snap", "snow", "so", "soap",
+        "soccer", "social", "society", "soft", "soil", "solar", "soldier",
+        "solid", "solution", "solve", "some", "somehow", "someone", "something",
+        "sometimes", "somewhat", "somewhere", "son", "song", "soon", "sore",
+        "sorry", "sort", "sound", "source", "south", "space", "spare", "spark",
+        "speak", "special", "specific", "speed", "spell", "spend", "sphere",
+        "spider", "spin", "spirit", "split", "spoke", "sponsor", "spoon",
+        "sport", "spot", "spray", "spread", "spring", "square", "squeeze",
+        "squirrel", "stable", "stadium", "staff", "stage", "stair", "stake",
+        "stale", "stamp", "stand", "star", "stare", "start", "state", "station",
+        "statue", "stay", "steady", "steal", "steam", "steel", "steep",
+        "step", "stereo", "stick", "still", "sting", "stock", "stomach",
+        "stone", "stop", "store", "storm", "story", "straight", "strange",
+        "strategy", "straw", "stream", "street", "strength", "stretch",
+        "strike", "string", "strip", "stroke", "strong", "struggle", "student",
+        "studio", "study", "stuff", "stumble", "style", "subject", "submit",
+        "substance", "subtract", "succeed", "such", "sudden", "suffer",
+        "sugar", "suggest", "summer", "summit", "sun", "super", "supply",
+        "support", "suppose", "sure", "surface", "surplus", "surprise",
+        "surround", "survey", "survive", "swallow", "swamp", "swap", "swarm",
+        "swear", "sweat", "sweep", "sweet", "swell", "swift", "swim", "swing",
+        "switch", "sword", "symbol", "system", "table", "tackle", "tail",
+        "take", "tale", "talk", "tall", "tank", "tap", "tape", "target",
+        "task", "taste", "tax", "teach", "team", "tear", "technique",
+        "teen", "telephone", "tell", "temper", "temple", "temporary", "ten",
+        "tend", "tennis", "tense", "tension", "term", "terrible", "test",
+        "than", "thank", "that", "the", "theater", "their", "them", "theme",
+        "then", "theory", "there", "they", "thick", "thin", "thing", "think",
+        "third", "thirsty", "this", "those", "though", "thousand", "thread",
+        "three", "thrill", "throat", "through", "throw", "thumb", "thunder",
+        "thus", "ticket", "tide", "tie", "tight", "till", "time", "tiny",
+        "tip", "tire", "tissue", "title", "to", "tobacco", "today", "toe",
+        "together", "toilet", "tolerant", "toll", "tomato", "tomorrow",
+        "tone", "tongue", "tonight", "too", "tool", "tooth", "top", "topic",
+        "total", "touch", "tough", "tour", "toward", "towel", "tower",
+        "town", "toxic", "trace", "track", "trade", "traffic", "trail",
+        "train", "trait", "transfer", "transform", "translate", "transport",
+        "trap", "trash", "tray", "treat", "tree", "tremble", "trial",
+        "tribe", "trick", "trigger", "trim", "trip", "trophy", "trouble",
+        "true", "trust", "truth", "try", "tube", "tune", "tunnel",
+        "turn", "twelve", "twice", "twin", "twist", "two", "type", "typical",
+        "ugly", "ultimate", "uncle", "under", "understand", "unfair",
+        "unfold", "uniform", "unique", "unit", "universe", "unknown",
+        "unlike", "unusual", "up", "upon", "upper", "urban", "urge",
+        "use", "usual", "utter", "vacant", "vague", "vain", "valid",
+        "value", "vanish", "vapor", "various", "vast", "vector", "vegetable",
+        "vehicle", "venture", "verb", "verify", "version", "versus", "very",
+        "vessel", "victim", "victory", "video", "view", "village", "violate",
+        "violent", "virtual", "virus", "visible", "vision", "visit",
+        "visual", "vital", "vivid", "vocal", "voice", "void", "volcano",
+        "volume", "vote", "wage", "wagon", "wait", "wake", "walk", "wall",
+        "wander", "want", "war", "warm", "warn", "wash", "waste", "watch",
+        "water", "wave", "way", "weak", "wealth", "weapon", "wear", "weather",
+        "web", "wedding", "week", "weight", "weird", "welcome", "well",
+        "west", "wet", "whale", "what", "wheat", "wheel", "when", "where",
+        "which", "while", "whisper", "white", "who", "whole", "whom",
+        "whose", "why", "wide", "wife", "wild", "will", "win", "wind",
+        "window", "wine", "wing", "winter", "wire", "wisdom", "wise",
+        "wish", "with", "within", "without", "wolf", "woman", "wonder",
+        "wood", "wool", "word", "work", "world", "worry", "worth", "would",
+        "wound", "wrap", "write", "wrong", "yard", "year", "yellow", "yes",
+        "yesterday", "yet", "yield", "you", "young", "your", "youth",
+        "zero", "zoo"
+    ]
+    _wordlist = DEFAULT_WORDLIST
+
+    @classmethod
+    def set_wordlist(cls, words):
+        cls._wordlist = words
+
+    @classmethod
+    def get_wordlist(cls):
+        return cls._wordlist
+
+    @staticmethod
+    def build_pool(use_lower, use_upper, use_digits, use_symbols, exclude_ambiguous, custom_chars=""):
+        pool = ""
+        if use_lower:
+            pool += string.ascii_lowercase
+        if use_upper:
+            pool += string.ascii_uppercase
+        if use_digits:
+            pool += string.digits
+        if use_symbols:
+            pool += string.punctuation
+        if custom_chars:
+            pool += custom_chars
+        if exclude_ambiguous:
+            ambiguous = "il1Lo0O|"
+            pool = ''.join(ch for ch in pool if ch not in ambiguous)
+        pool = ''.join(dict.fromkeys(pool))
+        return pool
+
+    @staticmethod
+    def secure_shuffle(char_list):
+        shuffled = char_list.copy()
+        for i in range(len(shuffled) - 1, 0, -1):
+            j = secrets.randbelow(i + 1)
+            shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
+        return shuffled
+
+    @classmethod
+    def generate(cls, length, use_lower, use_upper, use_digits, use_symbols,
+                 exclude_ambiguous, custom_chars="", avoid_sequential=False,
+                 no_repeat=False):
+        pool = cls.build_pool(use_lower, use_upper, use_digits, use_symbols,
+                              exclude_ambiguous, custom_chars)
+        if not pool:
+            raise ValueError("At least one character category must be selected.")
+
+        guaranteed = []
+        category_map = {
+            use_lower: string.ascii_lowercase,
+            use_upper: string.ascii_uppercase,
+            use_digits: string.digits,
+            use_symbols: string.punctuation,
+        }
+        for enabled, charset in category_map.items():
+            if enabled:
+                if exclude_ambiguous:
+                    charset = ''.join(c for c in charset if c not in "il1Lo0O|")
+                if charset:
+                    guaranteed.append(secrets.choice(charset))
+
+        remaining = max(length - len(guaranteed), 0)
+        random_part = [secrets.choice(pool) for _ in range(remaining)]
+        combined = (guaranteed + random_part)[:length]
+        shuffled = cls.secure_shuffle(combined)
+
+        if avoid_sequential:
+            for _ in range(10):
+                bad = False
+                s = ''.join(shuffled)
+                for i in range(len(s)-2):
+                    if (s[i].isalpha() and s[i+1].isalpha() and s[i+2].isalpha() and
+                        ord(s[i+1]) == ord(s[i])+1 and ord(s[i+2]) == ord(s[i+1])+1):
+                        bad = True
+                        break
+                    if (s[i].isdigit() and s[i+1].isdigit() and s[i+2].isdigit() and
+                        int(s[i+1]) == int(s[i])+1 and int(s[i+2]) == int(s[i+1])+1):
+                        bad = True
+                        break
+                if not bad:
+                    shuffled = list(s)
+                    break
+                random_part = [secrets.choice(pool) for _ in range(remaining)]
+                combined = (guaranteed + random_part)[:length]
+                shuffled = cls.secure_shuffle(combined)
+
+        if no_repeat:
+            s = ''.join(shuffled)
+            unique = []
+            seen = set()
+            for ch in s:
+                if ch not in seen:
+                    unique.append(ch)
+                    seen.add(ch)
+            shuffled = unique
+
+        return ''.join(shuffled), len(pool)
+
+    @classmethod
+    def generate_passphrase(cls, word_count, separator, capitalize, add_number, wordlist=None):
+        if wordlist is None:
+            wordlist = cls._wordlist
+        words = [secrets.choice(wordlist) for _ in range(word_count)]
+        if capitalize:
+            words = [w.capitalize() for w in words]
+        if add_number:
+            words.append(str(secrets.randbelow(900) + 100))
+        return separator.join(words)
+
+    @staticmethod
+    def entropy(length, pool_size):
+        if pool_size <= 1:
+            return 0
+        return length * math.log2(pool_size)
+
+    @staticmethod
+    def entropy_from_password(password):
+        pool_size = 0
+        if any(c.islower() for c in password):
+            pool_size += 26
+        if any(c.isupper() for c in password):
+            pool_size += 26
+        if any(c.isdigit() for c in password):
+            pool_size += 10
+        if any(c in string.punctuation for c in password):
+            pool_size += len(string.punctuation)
+        if pool_size == 0:
+            return 0
+        return len(password) * math.log2(pool_size)
+
+    @staticmethod
+    def rate(entropy_bits):
+        if entropy_bits < 40:
+            return "Very Weak", "#ff0044"
+        elif entropy_bits < 60:
+            return "Weak", "#ff6600"
+        elif entropy_bits < 80:
+            return "Moderate", "#ffaa00"
+        elif entropy_bits < 100:
+            return "Strong", "#ff2222"
+        else:
+            return "Very Strong", "#ff6666"
+
+    @staticmethod
+    def estimate_crack_time(entropy_bits, guesses_per_second=1e10):
+        if entropy_bits <= 0:
+            return "instantly"
+        total_guesses = 2 ** entropy_bits
+        seconds = (total_guesses / 2) / guesses_per_second
+        units = [
+            ("centuries", 60*60*24*365*100),
+            ("years", 60*60*24*365),
+            ("days", 60*60*24),
+            ("hours", 60*60),
+            ("minutes", 60),
+            ("seconds", 1),
+        ]
+        for label, unit_seconds in units:
+            if seconds >= unit_seconds:
+                value = seconds / unit_seconds
+                if value > 1e6:
+                    return f"{value:.2e} {label}"
+                return f"{value:,.1f} {label}"
+        return "instantly"
+
+    @staticmethod
+    def check_breach(password):
+        sha1 = hashlib.sha1(password.encode('utf-8')).hexdigest().upper()
+        prefix, suffix = sha1[:5], sha1[5:]
+        url = f"https://api.pwnedpasswords.com/range/{prefix}"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "DecodeLabs-PasswordTool"})
+            with urllib.request.urlopen(req, timeout=6) as response:
+                body = response.read().decode('utf-8')
+        except (urllib.error.URLError, TimeoutError):
+            return None, 0
+        for line in body.splitlines():
+            hash_suffix, count = line.split(':')
+            if hash_suffix == suffix:
+                return True, int(count)
+        return False, 0
+
+    @staticmethod
+    def detect_patterns(password):
+        issues = []
+        for i in range(len(password)-2):
+            if password[i].isalpha() and password[i+1].isalpha() and password[i+2].isalpha():
+                if ord(password[i+1]) == ord(password[i])+1 and ord(password[i+2]) == ord(password[i+1])+1:
+                    issues.append("Alphabetical sequence")
+                    break
+            if password[i].isdigit() and password[i+1].isdigit() and password[i+2].isdigit():
+                if int(password[i+1]) == int(password[i])+1 and int(password[i+2]) == int(password[i+1])+1:
+                    issues.append("Numeric sequence")
+                    break
+        for i in range(len(password)-2):
+            if password[i] == password[i+1] == password[i+2]:
+                issues.append("Repeated characters")
+                break
+        keyboard_rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+        for row in keyboard_rows:
+            for i in range(len(row)-2):
+                seq = row[i:i+3]
+                if seq in password.lower():
+                    issues.append("Keyboard sequence")
+                    break
+        common = ["password", "123456", "qwerty", "abc123", "letmein", "admin", "welcome"]
+        for word in common:
+            if word in password.lower():
+                issues.append("Common password word")
+                break
+        return issues
+
+
+# ---------- FRONTEND ----------
+class ToolTip:
+    def __init__(self, widget, text):
+        self.widget = widget
+        self.text = text
+        self.tip_window = None
+        widget.bind("<Enter>", self.enter)
+        widget.bind("<Leave>", self.leave)
+
+    def enter(self, event=None):
+        x, y, _, _ = self.widget.bbox("insert")
+        x += self.widget.winfo_rootx() + 25
+        y += self.widget.winfo_rooty() + 25
+        self.tip_window = ctk.CTkToplevel(self.widget)
+        self.tip_window.wm_overrideredirect(True)
+        self.tip_window.wm_geometry(f"+{x}+{y}")
+        label = ctk.CTkLabel(self.tip_window, text=self.text, fg_color="#0a0a0a",
+                            text_color=RED_BLACK["fg"], corner_radius=6, padx=8, pady=4,
+                            font=ctk.CTkFont(size=11, family="Consolas"))
+        label.pack()
+
+    def leave(self, event=None):
+        if self.tip_window:
+            self.tip_window.destroy()
+            self.tip_window = None
+
+
+class PasswordSuiteApp(ctk.CTk):
+    def __init__(self):
+        super().__init__()
+        self.title("🔥 Password Security Suite")
+        self.geometry("900x950")                 # larger default size
+        self.resizable(True, True)               # allow resize – shows maximize button
+
+        # Bind F11 to toggle full‑screen
+        self.bind("<F11>", self.toggle_fullscreen)
+
+        init_db()
+        self.settings = self._load_settings()
+        self.history = []
+        self.batch_results = []
+
+        self.configure(fg_color=RED_BLACK["bg"])
+
+        # --- Header ---
+        self._build_header()
+
+        # --- Tabview (expands) ---
+        self.tabview = ctk.CTkTabview(
+            self, corner_radius=10,
+            segmented_button_fg_color=RED_BLACK["frame"],
+            segmented_button_selected_color=RED_BLACK["accent"],
+            segmented_button_selected_hover_color=RED_BLACK["accent_hover"],
+            segmented_button_unselected_color="#1a0505",
+            text_color=RED_BLACK["fg"],
+            segmented_button_font=ctk.CTkFont(size=12, family="Consolas")
+        )
+        self.tabview.pack(padx=20, pady=(4, 10), fill="both", expand=True)
+
+        # Tabs
+        self.tab_generator = self.tabview.add("⚡ Generator")
+        self.tab_passphrase = self.tabview.add("🔤 Passphrase")
+        self.tab_checker = self.tabview.add("🛡 Checker")
+        self.tab_batch = self.tabview.add("📦 Batch")
+        self.tab_history = self.tabview.add("📜 History")
+        self.tab_settings = self.tabview.add("⚙ Settings")
+
+        self._build_generator_tab()
+        self._build_passphrase_tab()
+        self._build_checker_tab()
+        self._build_batch_tab()
+        self._build_history_tab()
+        self._build_settings_tab()
+
+        self._build_footer()
+
+        self.generate_password()
+
+    def toggle_fullscreen(self, event=None):
+        """Toggle full‑screen mode."""
+        current = self.attributes('-fullscreen')
+        self.attributes('-fullscreen', not current)
+
+    # ---------- Settings (unchanged) ----------
+    def _load_settings(self):
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute("SELECT key, value FROM settings")
+        rows = c.fetchall()
+        conn.close()
+        settings = {row[0]: row[1] for row in rows}
+        defaults = {
+            "default_length": "20",
+            "default_word_count": "5",
+            "default_separator": "-",
+            "default_capitalize": "True",
+            "default_add_number": "True",
+            "default_avoid_sequential": "False",
+            "default_no_repeat": "False"
+        }
+        for key, val in defaults.items():
+            if key not in settings:
+                settings[key] = val
+        return settings
+
+    def _save_setting(self, key, value):
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, str(value)))
+        conn.commit()
+        conn.close()
+        self.settings[key] = str(value)
+
+    # ---------- Header ----------
+    def _build_header(self):
+        header = ctk.CTkFrame(self, fg_color="transparent")
+        header.pack(fill="x", padx=20, pady=(20, 6))
+
+        banner = ctk.CTkLabel(
+            header,
+            text="  ╔═══════════════════════════════════════╗\n"
+                 "  ║  🔥  PASSWORD SECURITY SUITE v2.0  🔥  ║\n"
+                 "  ╚═══════════════════════════════════════╝",
+            font=ctk.CTkFont(size=14, family="Consolas", weight="bold"),
+            text_color=RED_BLACK["fg_glow"],
+            justify="left"
+        )
+        banner.pack(anchor="w", pady=(0, 4))
+
+        sub = ctk.CTkLabel(
+            header,
+            text="  [ cryptographically secure  |  breach‑aware  |  NIST 2024 ]",
+            font=ctk.CTkFont(size=11, family="Consolas"),
+            text_color=RED_BLACK["fg_dim"]
+        )
+        sub.pack(anchor="w", pady=(0, 2))
+
+    # ---------- GENERATOR TAB ----------
+    def _build_generator_tab(self):
+        tab = self.tab_generator
+        tab.configure(fg_color=RED_BLACK["bg"])
+
+        display_frame = ctk.CTkFrame(tab, corner_radius=8, fg_color=RED_BLACK["frame"],
+                                    border_width=1, border_color=RED_BLACK["border"])
+        display_frame.pack(fill="x", pady=(10, 8), padx=4)
+
+        self.password_display = ctk.CTkEntry(
+            display_frame, font=ctk.CTkFont(size=18, family="Consolas"),
+            justify="center", height=50, fg_color="#000000",
+            border_width=0, corner_radius=6,
+            text_color=RED_BLACK["fg"]
+        )
+        self.password_display.pack(fill="x", padx=16, pady=(16, 8))
+
+        btn_row = ctk.CTkFrame(display_frame, fg_color="transparent")
+        btn_row.pack(fill="x", padx=16, pady=(0, 16))
+
+        ctk.CTkButton(
+            btn_row, text="⚡ Generate", height=42,
+            font=ctk.CTkFont(size=14, weight="bold", family="Consolas"),
+            command=self.generate_password, corner_radius=8,
+            fg_color=RED_BLACK["accent"], hover_color=RED_BLACK["accent_hover"],
+            text_color="#000000"
+        ).pack(side="left", expand=True, fill="x", padx=(0, 8))
+
+        self.copy_btn = ctk.CTkButton(
+            btn_row, text="📋 Copy", height=42, width=90,
+            fg_color=RED_BLACK["fg_dim"], hover_color=RED_BLACK["accent"],
+            text_color="#000000", corner_radius=8,
+            command=lambda: self._copy(self.password_display.get(), self.copy_btn)
+        )
+        self.copy_btn.pack(side="left")
+
+        length_frame = ctk.CTkFrame(tab, corner_radius=8, fg_color=RED_BLACK["frame"],
+                                   border_width=1, border_color=RED_BLACK["border"])
+        length_frame.pack(fill="x", pady=8)
+
+        row = ctk.CTkFrame(length_frame, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=(14, 4))
+        ctk.CTkLabel(row, text="Password Length", font=ctk.CTkFont(size=14, family="Consolas", weight="bold"),
+                     text_color=RED_BLACK["fg"]).pack(side="left")
+        self.length_value_label = ctk.CTkLabel(row, text="20", font=ctk.CTkFont(size=14, family="Consolas", weight="bold"),
+                                               text_color=RED_BLACK["fg_glow"])
+        self.length_value_label.pack(side="right")
+
+        self.length_slider = ctk.CTkSlider(length_frame, from_=8, to=64, number_of_steps=56,
+                                           command=self._on_length_change,
+                                           fg_color="#1a0505", progress_color=RED_BLACK["accent"],
+                                           button_color=RED_BLACK["fg"])
+        self.length_slider.set(int(self.settings.get("default_length", 20)))
+        self.length_slider.pack(fill="x", padx=16, pady=(0, 14))
+
+        opt_frame = ctk.CTkFrame(tab, corner_radius=8, fg_color=RED_BLACK["frame"],
+                                border_width=1, border_color=RED_BLACK["border"])
+        opt_frame.pack(fill="x", pady=8)
+
+        ctk.CTkLabel(opt_frame, text="Character Categories", font=ctk.CTkFont(size=14, family="Consolas", weight="bold"),
+                     text_color=RED_BLACK["fg"]).pack(anchor="w", padx=16, pady=(14, 6))
+
+        grid = ctk.CTkFrame(opt_frame, fg_color="transparent")
+        grid.pack(fill="x", padx=16, pady=(0, 8))
+
+        self.var_lower = ctk.BooleanVar(value=True)
+        self.var_upper = ctk.BooleanVar(value=True)
+        self.var_digits = ctk.BooleanVar(value=True)
+        self.var_symbols = ctk.BooleanVar(value=True)
+        self.var_exclude_ambiguous = ctk.BooleanVar(value=False)
+        self.var_avoid_sequential = ctk.BooleanVar(value=self.settings.get("default_avoid_sequential") == "True")
+        self.var_no_repeat = ctk.BooleanVar(value=self.settings.get("default_no_repeat") == "True")
+
+        def make_checkbox(parent, text, var, row, col):
+            cb = ctk.CTkCheckBox(parent, text=text, variable=var,
+                                 checkbox_width=18, checkbox_height=18,
+                                 fg_color=RED_BLACK["accent"], hover_color=RED_BLACK["accent_hover"],
+                                 text_color=RED_BLACK["fg"], font=ctk.CTkFont(family="Consolas"))
+            cb.grid(row=row, column=col, sticky="w", pady=4, padx=(0,20))
+            return cb
+
+        make_checkbox(grid, "Lowercase (a-z)", self.var_lower, 0, 0)
+        make_checkbox(grid, "Uppercase (A-Z)", self.var_upper, 0, 1)
+        make_checkbox(grid, "Digits (0-9)", self.var_digits, 1, 0)
+        make_checkbox(grid, "Symbols (!@#$)", self.var_symbols, 1, 1)
+
+        extra_frame = ctk.CTkFrame(opt_frame, fg_color="transparent")
+        extra_frame.pack(anchor="w", padx=16, pady=(8, 14), fill="x")
+
+        def make_cb_extra(parent, text, var):
+            return ctk.CTkCheckBox(parent, text=text, variable=var,
+                                   checkbox_width=16, checkbox_height=16,
+                                   fg_color=RED_BLACK["accent"], hover_color=RED_BLACK["accent_hover"],
+                                   text_color=RED_BLACK["fg"], font=ctk.CTkFont(family="Consolas"))
+
+        make_cb_extra(extra_frame, "Exclude ambiguous (l,1,I,O,0,|)", self.var_exclude_ambiguous).pack(anchor="w", pady=2)
+        make_cb_extra(extra_frame, "Avoid sequential (abc,123)", self.var_avoid_sequential).pack(anchor="w", pady=2)
+        make_cb_extra(extra_frame, "No repeated characters", self.var_no_repeat).pack(anchor="w", pady=2)
+
+        custom_frame = ctk.CTkFrame(extra_frame, fg_color="transparent")
+        custom_frame.pack(anchor="w", pady=(4,0), fill="x")
+        ctk.CTkLabel(custom_frame, text="Custom chars:", font=ctk.CTkFont(family="Consolas"),
+                     text_color=RED_BLACK["fg"]).pack(side="left", padx=(0,8))
+        self.custom_chars_entry = ctk.CTkEntry(custom_frame, width=200, corner_radius=6,
+                                               fg_color="#000000", border_color=RED_BLACK["border"],
+                                               text_color=RED_BLACK["fg"], font=ctk.CTkFont(family="Consolas"))
+        self.custom_chars_entry.pack(side="left")
+        ToolTip(self.custom_chars_entry, "Extra characters to include in the pool")
+
+        meter_frame = ctk.CTkFrame(tab, corner_radius=8, fg_color=RED_BLACK["frame"],
+                                  border_width=1, border_color=RED_BLACK["border"])
+        meter_frame.pack(fill="x", pady=8)
+
+        row2 = ctk.CTkFrame(meter_frame, fg_color="transparent")
+        row2.pack(fill="x", padx=16, pady=(14, 4))
+        ctk.CTkLabel(row2, text="Strength Analysis", font=ctk.CTkFont(size=14, family="Consolas", weight="bold"),
+                     text_color=RED_BLACK["fg"]).pack(side="left")
+        self.strength_label = ctk.CTkLabel(row2, text="Very Strong", font=ctk.CTkFont(size=14, family="Consolas", weight="bold"),
+                                           text_color=RED_BLACK["fg_glow"])
+        self.strength_label.pack(side="right")
+
+        self.strength_bar = ctk.CTkProgressBar(meter_frame, height=12, corner_radius=6,
+                                               fg_color="#1a0505", progress_color=RED_BLACK["fg_glow"])
+        self.strength_bar.pack(fill="x", padx=16, pady=(4, 8))
+        self.strength_bar.set(1.0)
+
+        info_grid = ctk.CTkFrame(meter_frame, fg_color="transparent")
+        info_grid.pack(fill="x", padx=16, pady=(0, 4))
+
+        self.entropy_label = ctk.CTkLabel(info_grid, text="Entropy: -- bits", font=ctk.CTkFont(size=12, family="Consolas"),
+                                          text_color=RED_BLACK["fg_dim"])
+        self.entropy_label.grid(row=0, column=0, sticky="w", pady=2)
+        self.cracktime_label = ctk.CTkLabel(info_grid, text="Est. crack time: --", font=ctk.CTkFont(size=12, family="Consolas"),
+                                            text_color=RED_BLACK["fg_dim"])
+        self.cracktime_label.grid(row=1, column=0, sticky="w", pady=2)
+        self.patterns_label = ctk.CTkLabel(info_grid, text="", font=ctk.CTkFont(size=12, family="Consolas"),
+                                           text_color="#ff8800", wraplength=500, justify="left")
+        self.patterns_label.grid(row=2, column=0, sticky="w", pady=(4,0))
+
+        # Save button (optional – auto‑save is now on generate)
+        save_btn = ctk.CTkButton(meter_frame, text="💾 Save to History", height=32,
+                                 fg_color=RED_BLACK["fg_dim"], hover_color=RED_BLACK["accent"],
+                                 text_color="#000000", font=ctk.CTkFont(family="Consolas"),
+                                 corner_radius=6, command=self._save_current_password)
+        save_btn.pack(anchor="w", padx=16, pady=(10, 14))
+
+    def _on_length_change(self, value):
+        length = int(value)
+        self.length_value_label.configure(text=str(length))
+        self.length_value_label.configure(text_color="#ff8800" if length < 15 else RED_BLACK["fg_glow"])
+
+    def generate_password(self):
+        length = int(self.length_slider.get())
+        try:
+            password, pool_size = PasswordEngine.generate(
+                length,
+                self.var_lower.get(),
+                self.var_upper.get(),
+                self.var_digits.get(),
+                self.var_symbols.get(),
+                self.var_exclude_ambiguous.get(),
+                self.custom_chars_entry.get(),
+                self.var_avoid_sequential.get(),
+                self.var_no_repeat.get()
+            )
+        except ValueError as e:
+            self.password_display.delete(0, "end")
+            self.password_display.insert(0, str(e))
+            return
+
+        self.password_display.delete(0, "end")
+        self.password_display.insert(0, password)
+
+        entropy_bits = PasswordEngine.entropy(length, pool_size)
+        rating, color = PasswordEngine.rate(entropy_bits)
+        crack_time = PasswordEngine.estimate_crack_time(entropy_bits)
+        patterns = PasswordEngine.detect_patterns(password)
+
+        self.strength_label.configure(text=rating, text_color=color)
+        self.entropy_label.configure(text=f"Entropy: {entropy_bits:.1f} bits  |  Pool size: {pool_size}")
+        self.cracktime_label.configure(text=f"Est. crack time (GPU cluster): {crack_time}")
+        self.strength_bar.configure(progress_color=color)
+        self.strength_bar.set(min(entropy_bits / 128, 1.0))
+
+        if patterns:
+            self.patterns_label.configure(text="⚠ " + " | ".join(patterns), text_color="#ff8800")
+        else:
+            self.patterns_label.configure(text="✅ No obvious weak patterns detected", text_color=RED_BLACK["fg"])
+
+        # Auto‑save to history
+        self._current_password = password
+        self._current_entropy = entropy_bits
+        self._current_rating = rating
+        save_password_to_history(password, entropy_bits, rating)
+        self._refresh_history()   # update history tab
+
+    def _save_current_password(self):
+        """Manual save (if user wants to save again)"""
+        if hasattr(self, '_current_password') and self._current_password:
+            save_password_to_history(self._current_password, self._current_entropy, self._current_rating)
+            messagebox.showinfo("Saved", "Password saved to history.")
+            self._refresh_history()
+        else:
+            messagebox.showwarning("No password", "Generate a password first.")
+
+    # ---------- PASSPHRASE TAB ----------
+    def _build_passphrase_tab(self):
+        tab = self.tab_passphrase
+        tab.configure(fg_color=RED_BLACK["bg"])
+
+        info = ctk.CTkFrame(tab, corner_radius=8, fg_color=RED_BLACK["frame"],
+                           border_width=1, border_color=RED_BLACK["border"])
+        info.pack(fill="x", pady=(10,8))
+        ctk.CTkLabel(
+            info, text="Diceware‑style passphrases (NIST 2024).\nYou can upload a custom wordlist in Settings.",
+            font=ctk.CTkFont(size=12, family="Consolas"), text_color=RED_BLACK["fg_dim"], justify="left"
+        ).pack(anchor="w", padx=16, pady=12)
+
+        display_frame = ctk.CTkFrame(tab, corner_radius=8, fg_color=RED_BLACK["frame"],
+                                    border_width=1, border_color=RED_BLACK["border"])
+        display_frame.pack(fill="x", pady=8)
+
+        self.passphrase_display = ctk.CTkEntry(
+            display_frame, font=ctk.CTkFont(size=16, family="Consolas"),
+            justify="center", height=46, fg_color="#000000",
+            border_width=0, corner_radius=6, text_color=RED_BLACK["fg"]
+        )
+        self.passphrase_display.pack(fill="x", padx=16, pady=(16, 8))
+
+        btn_row = ctk.CTkFrame(display_frame, fg_color="transparent")
+        btn_row.pack(fill="x", padx=16, pady=(0, 16))
+
+        ctk.CTkButton(btn_row, text="🔤 Generate Passphrase", height=40,
+                     font=ctk.CTkFont(size=13, weight="bold", family="Consolas"),
+                     command=self.generate_passphrase, corner_radius=8,
+                     fg_color=RED_BLACK["accent"], hover_color=RED_BLACK["accent_hover"],
+                     text_color="#000000"
+        ).pack(side="left", expand=True, fill="x", padx=(0,8))
+
+        self.copy_pp_btn = ctk.CTkButton(btn_row, text="📋 Copy", height=40, width=90,
+                                         fg_color=RED_BLACK["fg_dim"], hover_color=RED_BLACK["accent"],
+                                         text_color="#000000", corner_radius=8,
+                                         command=lambda: self._copy(self.passphrase_display.get(), self.copy_pp_btn))
+        self.copy_pp_btn.pack(side="left")
+
+        ctrl = ctk.CTkFrame(tab, corner_radius=8, fg_color=RED_BLACK["frame"],
+                           border_width=1, border_color=RED_BLACK["border"])
+        ctrl.pack(fill="x", pady=8)
+
+        row = ctk.CTkFrame(ctrl, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=(14,4))
+        ctk.CTkLabel(row, text="Number of Words", font=ctk.CTkFont(size=14, family="Consolas", weight="bold"),
+                     text_color=RED_BLACK["fg"]).pack(side="left")
+        self.word_count_label = ctk.CTkLabel(row, text="5", font=ctk.CTkFont(size=14, family="Consolas", weight="bold"),
+                                             text_color=RED_BLACK["fg_glow"])
+        self.word_count_label.pack(side="right")
+
+        self.word_count_slider = ctk.CTkSlider(ctrl, from_=3, to=8, number_of_steps=5,
+                                               command=lambda v: self.word_count_label.configure(text=str(int(v))),
+                                               fg_color="#1a0505", progress_color=RED_BLACK["accent"],
+                                               button_color=RED_BLACK["fg"])
+        self.word_count_slider.set(int(self.settings.get("default_word_count", 5)))
+        self.word_count_slider.pack(fill="x", padx=16, pady=(0,14))
+
+        opt_row = ctk.CTkFrame(ctrl, fg_color="transparent")
+        opt_row.pack(fill="x", padx=16, pady=(0,14))
+
+        ctk.CTkLabel(opt_row, text="Separator:", font=ctk.CTkFont(family="Consolas"),
+                     text_color=RED_BLACK["fg"]).pack(side="left", padx=(0,8))
+        self.separator_menu = ctk.CTkOptionMenu(opt_row, values=["-", "_", ".", " "], width=60,
+                                                fg_color="#000000", button_color=RED_BLACK["frame"],
+                                                button_hover_color=RED_BLACK["accent"],
+                                                text_color=RED_BLACK["fg"], font=ctk.CTkFont(family="Consolas"))
+        self.separator_menu.set(self.settings.get("default_separator", "-"))
+        self.separator_menu.pack(side="left", padx=(0,20))
+
+        self.var_capitalize = ctk.BooleanVar(value=self.settings.get("default_capitalize") == "True")
+        self.var_add_number = ctk.BooleanVar(value=self.settings.get("default_add_number") == "True")
+
+        def make_cb_opt(parent, text, var):
+            return ctk.CTkCheckBox(parent, text=text, variable=var,
+                                   checkbox_width=16, checkbox_height=16,
+                                   fg_color=RED_BLACK["accent"], hover_color=RED_BLACK["accent_hover"],
+                                   text_color=RED_BLACK["fg"], font=ctk.CTkFont(family="Consolas"))
+
+        make_cb_opt(opt_row, "Capitalize", self.var_capitalize).pack(side="left", padx=(0,16))
+        make_cb_opt(opt_row, "Add number", self.var_add_number).pack(side="left")
+
+        self.passphrase_info_label = ctk.CTkLabel(ctrl, text="", font=ctk.CTkFont(size=12, family="Consolas"),
+                                                  text_color=RED_BLACK["fg_dim"])
+        self.passphrase_info_label.pack(anchor="w", padx=16, pady=(0,14))
+
+    def generate_passphrase(self):
+        word_count = int(self.word_count_slider.get())
+        separator = self.separator_menu.get()
+        wordlist = PasswordEngine.get_wordlist()
+        passphrase = PasswordEngine.generate_passphrase(
+            word_count, separator, self.var_capitalize.get(), self.var_add_number.get(), wordlist
+        )
+        self.passphrase_display.delete(0, "end")
+        self.passphrase_display.insert(0, passphrase)
+
+        bits_per_word = math.log2(len(wordlist))
+        total_bits = bits_per_word * word_count
+        crack_time = PasswordEngine.estimate_crack_time(total_bits)
+        self.passphrase_info_label.configure(
+            text=f"Entropy: ~{total_bits:.1f} bits  |  Est. crack time: {crack_time}"
+        )
+
+    # ---------- CHECKER TAB ----------
+    def _build_checker_tab(self):
+        tab = self.tab_checker
+        tab.configure(fg_color=RED_BLACK["bg"])
+
+        input_frame = ctk.CTkFrame(tab, corner_radius=8, fg_color=RED_BLACK["frame"],
+                                  border_width=1, border_color=RED_BLACK["border"])
+        input_frame.pack(fill="x", pady=(10,8))
+
+        ctk.CTkLabel(input_frame, text="Paste or type a password to analyze:",
+                    font=ctk.CTkFont(size=13, family="Consolas", weight="bold"),
+                    text_color=RED_BLACK["fg"]).pack(anchor="w", padx=16, pady=(14,6))
+
+        self.checker_entry = ctk.CTkEntry(input_frame, font=ctk.CTkFont(size=14, family="Consolas"),
+                                          height=42, show="•", fg_color="#000000",
+                                          border_color=RED_BLACK["border"], corner_radius=6,
+                                          text_color=RED_BLACK["fg"])
+        self.checker_entry.pack(fill="x", padx=16, pady=(0,8))
+        self.checker_entry.bind("<KeyRelease>", self._on_checker_input)
+
+        self.var_show_pw = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(input_frame, text="Show characters", variable=self.var_show_pw,
+                        command=self._toggle_visibility,
+                        fg_color=RED_BLACK["accent"], hover_color=RED_BLACK["accent_hover"],
+                        text_color=RED_BLACK["fg"], font=ctk.CTkFont(family="Consolas"),
+                        checkbox_width=16, checkbox_height=16).pack(anchor="w", padx=16, pady=(0,14))
+
+        result_frame = ctk.CTkFrame(tab, corner_radius=8, fg_color=RED_BLACK["frame"],
+                                   border_width=1, border_color=RED_BLACK["border"])
+        result_frame.pack(fill="x", pady=8)
+
+        self.check_entropy_label = ctk.CTkLabel(result_frame, text="Entropy: --", font=ctk.CTkFont(size=12, family="Consolas"),
+                                                text_color=RED_BLACK["fg_dim"])
+        self.check_entropy_label.pack(anchor="w", padx=16, pady=(14,4))
+
+        self.check_strength_label = ctk.CTkLabel(result_frame, text="Strength: --",
+                                                  font=ctk.CTkFont(size=14, family="Consolas", weight="bold"),
+                                                  text_color=RED_BLACK["fg"])
+        self.check_strength_label.pack(anchor="w", padx=16, pady=(0,4))
+
+        self.check_bar = ctk.CTkProgressBar(result_frame, height=10, corner_radius=5,
+                                            fg_color="#1a0505", progress_color=RED_BLACK["fg_glow"])
+        self.check_bar.pack(fill="x", padx=16, pady=(4,4))
+        self.check_bar.set(0)
+
+        self.check_cracktime_label = ctk.CTkLabel(result_frame, text="Est. crack time: --", font=ctk.CTkFont(size=12, family="Consolas"),
+                                                  text_color=RED_BLACK["fg_dim"])
+        self.check_cracktime_label.pack(anchor="w", padx=16, pady=(4,2))
+
+        self.check_patterns_label = ctk.CTkLabel(result_frame, text="", font=ctk.CTkFont(size=12, family="Consolas"),
+                                                 text_color="#ff8800", wraplength=550, justify="left")
+        self.check_patterns_label.pack(anchor="w", padx=16, pady=(0,14))
+
+        breach_frame = ctk.CTkFrame(tab, corner_radius=8, fg_color=RED_BLACK["frame"],
+                                   border_width=1, border_color=RED_BLACK["border"])
+        breach_frame.pack(fill="x", pady=8)
+
+        ctk.CTkLabel(breach_frame, text="Breach Database Check", font=ctk.CTkFont(size=13, family="Consolas", weight="bold"),
+                     text_color=RED_BLACK["fg"]).pack(anchor="w", padx=16, pady=(14,4))
+        ctk.CTkLabel(
+            breach_frame,
+            text="Uses HaveIBeenPwned's k‑Anonymity — your password never leaves this machine.",
+            font=ctk.CTkFont(size=11, family="Consolas"), text_color=RED_BLACK["fg_dim"], justify="left"
+        ).pack(anchor="w", padx=16, pady=(0,10))
+
+        self.breach_check_btn = ctk.CTkButton(breach_frame, text="🛡 Check for Breach", height=38,
+                                              corner_radius=8, fg_color=RED_BLACK["accent"],
+                                              hover_color=RED_BLACK["accent_hover"],
+                                              text_color="#000000", font=ctk.CTkFont(family="Consolas"),
+                                              command=self._run_breach_check_threaded)
+        self.breach_check_btn.pack(anchor="w", padx=16, pady=(0,8))
+
+        self.breach_result_label = ctk.CTkLabel(breach_frame, text="", font=ctk.CTkFont(size=13, family="Consolas", weight="bold"),
+                                                wraplength=600, justify="left")
+        self.breach_result_label.pack(anchor="w", padx=16, pady=(0,14))
+
+    def _toggle_visibility(self):
+        self.checker_entry.configure(show="" if self.var_show_pw.get() else "•")
+
+    def _on_checker_input(self, event=None):
+        password = self.checker_entry.get()
+        if not password:
+            self.check_entropy_label.configure(text="Entropy: --")
+            self.check_strength_label.configure(text="Strength: --", text_color=RED_BLACK["fg"])
+            self.check_cracktime_label.configure(text="Est. crack time: --")
+            self.check_bar.set(0)
+            self.check_patterns_label.configure(text="")
+            self.breach_result_label.configure(text="")
+            return
+
+        entropy_bits = PasswordEngine.entropy_from_password(password)
+        rating, color = PasswordEngine.rate(entropy_bits)
+        crack_time = PasswordEngine.estimate_crack_time(entropy_bits)
+        patterns = PasswordEngine.detect_patterns(password)
+
+        self.check_entropy_label.configure(text=f"Entropy: {entropy_bits:.1f} bits  |  Length: {len(password)}")
+        self.check_strength_label.configure(text=f"Strength: {rating}", text_color=color)
+        self.check_cracktime_label.configure(text=f"Est. crack time (GPU cluster): {crack_time}")
+        self.check_bar.configure(progress_color=color)
+        self.check_bar.set(min(entropy_bits / 128, 1.0))
+
+        if patterns:
+            self.check_patterns_label.configure(text="⚠ " + " | ".join(patterns), text_color="#ff8800")
+        else:
+            self.check_patterns_label.configure(text="✅ No obvious weak patterns detected", text_color=RED_BLACK["fg"])
+
+        self.breach_result_label.configure(text="")
+
+    def _run_breach_check_threaded(self):
+        password = self.checker_entry.get()
+        if not password:
+            messagebox.showinfo("No password", "Type or paste a password first.")
+            return
+
+        self.breach_check_btn.configure(state="disabled", text="⏳ Checking...")
+        self.breach_result_label.configure(text="Checking breach database...", text_color=RED_BLACK["fg_dim"])
+        threading.Thread(target=self._breach_check_worker, args=(password,), daemon=True).start()
+
+    def _breach_check_worker(self, password):
+        is_breached, count = PasswordEngine.check_breach(password)
+        self.after(0, lambda: self._breach_check_done(is_breached, count))
+
+    def _breach_check_done(self, is_breached, count):
+        self.breach_check_btn.configure(state="normal", text="🛡 Check for Breach")
+        if is_breached is None:
+            self.breach_result_label.configure(
+                text="⚠ Could not reach breach database (no internet).",
+                text_color="#ff8800"
+            )
+        elif is_breached:
+            self.breach_result_label.configure(
+                text=f"🚨 COMPROMISED — seen in {count:,} known breaches. Do not use this password.",
+                text_color="#ff0044"
+            )
+        else:
+            self.breach_result_label.configure(
+                text="✅ Not found in any known breach database.",
+                text_color=RED_BLACK["fg"]
+            )
+
+    # ---------- BATCH TAB ----------
+    def _build_batch_tab(self):
+        tab = self.tab_batch
+        tab.configure(fg_color=RED_BLACK["bg"])
+
+        ctrl = ctk.CTkFrame(tab, corner_radius=8, fg_color=RED_BLACK["frame"],
+                           border_width=1, border_color=RED_BLACK["border"])
+        ctrl.pack(fill="x", pady=(10,8))
+
+        row = ctk.CTkFrame(ctrl, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=(14,4))
+        ctk.CTkLabel(row, text="How Many Passwords?", font=ctk.CTkFont(size=14, family="Consolas", weight="bold"),
+                     text_color=RED_BLACK["fg"]).pack(side="left")
+        self.batch_count_label = ctk.CTkLabel(row, text="10", font=ctk.CTkFont(size=14, family="Consolas", weight="bold"),
+                                              text_color=RED_BLACK["fg_glow"])
+        self.batch_count_label.pack(side="right")
+
+        self.batch_count_slider = ctk.CTkSlider(ctrl, from_=1, to=100, number_of_steps=99,
+                                                command=lambda v: self.batch_count_label.configure(text=str(int(v))),
+                                                fg_color="#1a0505", progress_color=RED_BLACK["accent"],
+                                                button_color=RED_BLACK["fg"])
+        self.batch_count_slider.set(10)
+        self.batch_count_slider.pack(fill="x", padx=16, pady=(0,14))
+
+        row2 = ctk.CTkFrame(ctrl, fg_color="transparent")
+        row2.pack(fill="x", padx=16, pady=(0,14))
+        ctk.CTkLabel(row2, text="Each password length:", font=ctk.CTkFont(family="Consolas"),
+                     text_color=RED_BLACK["fg"]).pack(side="left", padx=(0,8))
+        self.batch_length_entry = ctk.CTkEntry(row2, width=70, fg_color="#000000",
+                                               border_color=RED_BLACK["border"], corner_radius=6,
+                                               text_color=RED_BLACK["fg"], font=ctk.CTkFont(family="Consolas"))
+        self.batch_length_entry.insert(0, "20")
+        self.batch_length_entry.pack(side="left")
+
+        ctk.CTkButton(ctrl, text="📦 Generate Batch", height=40,
+                     font=ctk.CTkFont(size=13, weight="bold", family="Consolas"),
+                     corner_radius=8, fg_color=RED_BLACK["accent"], hover_color=RED_BLACK["accent_hover"],
+                     text_color="#000000", command=self._generate_batch).pack(fill="x", padx=16, pady=(0,14))
+
+        result_frame = ctk.CTkFrame(tab, corner_radius=8, fg_color=RED_BLACK["frame"],
+                                   border_width=1, border_color=RED_BLACK["border"])
+        result_frame.pack(fill="both", expand=True, pady=8)
+
+        self.batch_box = ctk.CTkTextbox(result_frame, font=ctk.CTkFont(size=12, family="Consolas"),
+                                        fg_color="#000000", border_width=0, corner_radius=6,
+                                        text_color=RED_BLACK["fg"])
+        self.batch_box.pack(fill="both", expand=True, padx=16, pady=(14,10))
+
+        btn_row = ctk.CTkFrame(result_frame, fg_color="transparent")
+        btn_row.pack(fill="x", padx=16, pady=(0,14))
+        ctk.CTkButton(btn_row, text="💾 Export .txt", height=36,
+                     fg_color=RED_BLACK["fg_dim"], hover_color=RED_BLACK["accent"],
+                     text_color="#000000", corner_radius=6,
+                     font=ctk.CTkFont(family="Consolas"),
+                     command=self._export_batch).pack(side="left", padx=(0,8))
+        ctk.CTkButton(btn_row, text="📋 Copy All", height=36,
+                     fg_color=RED_BLACK["accent"], hover_color=RED_BLACK["accent_hover"],
+                     text_color="#000000", corner_radius=6,
+                     font=ctk.CTkFont(family="Consolas"),
+                     command=self._copy_batch).pack(side="left")
+
+    def _generate_batch(self):
+        try:
+            count = int(self.batch_count_slider.get())
+            length = int(self.batch_length_entry.get())
+            if length < 4:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror("Invalid input", "Enter a valid password length (minimum 4).")
+            return
+
+        self.batch_results = []
+        for _ in range(count):
+            password, _ = PasswordEngine.generate(length, True, True, True, True, False)
+            self.batch_results.append(password)
+
+        self.batch_box.delete("1.0", "end")
+        self.batch_box.insert("1.0", "\n".join(self.batch_results))
+
+    def _export_batch(self):
+        if not self.batch_results:
+            messagebox.showinfo("Nothing to export", "Generate a batch first.")
+            return
+        filepath = filedialog.asksaveasfilename(
+            defaultextension=".txt",
+            filetypes=[("Text file", "*.txt"), ("CSV file", "*.csv")],
+            initialfile=f"batch_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
+        )
+        if not filepath:
+            return
+        with open(filepath, "w") as f:
+            f.write("\n".join(self.batch_results))
+        messagebox.showinfo("Exported", f"{len(self.batch_results)} passwords saved to:\n{filepath}")
+
+    def _copy_batch(self):
+        text = self.batch_box.get("1.0", "end-1c")
+        if text:
+            self.clipboard_clear()
+            self.clipboard_append(text)
+            messagebox.showinfo("Copied", "All passwords copied to clipboard.")
+
+    # ---------- HISTORY TAB ----------
+    def _build_history_tab(self):
+        tab = self.tab_history
+        tab.configure(fg_color=RED_BLACK["bg"])
+
+        btn_frame = ctk.CTkFrame(tab, fg_color="transparent")
+        btn_frame.pack(fill="x", pady=(10,0))
+        ctk.CTkButton(btn_frame, text="🔄 Refresh", command=self._refresh_history,
+                     corner_radius=6, fg_color=RED_BLACK["fg_dim"], hover_color=RED_BLACK["accent"],
+                     text_color="#000000", font=ctk.CTkFont(family="Consolas"),
+                     width=120).pack(side="left", padx=10)
+        ctk.CTkButton(btn_frame, text="🗑 Clear", fg_color="#ff0044", hover_color="#cc0033",
+                     text_color="#000000", corner_radius=6, font=ctk.CTkFont(family="Consolas"),
+                     width=120, command=self._clear_history).pack(side="left", padx=10)
+
+        self.history_text = ctk.CTkTextbox(tab, font=ctk.CTkFont(size=12, family="Consolas"),
+                                          fg_color="#000000", border_width=0, corner_radius=6,
+                                          text_color=RED_BLACK["fg"])
+        self.history_text.pack(fill="both", expand=True, padx=16, pady=(10,16))
+
+        self._refresh_history()
+
+    def _refresh_history(self):
+        rows = get_history(100)
+        self.history_text.delete("1.0", "end")
+        if not rows:
+            self.history_text.insert("1.0", "No passwords saved yet.")
+        else:
+            header = f"{'Password':<30} {'Entropy':<8} {'Strength':<12} {'Date':<20}\n"
+            self.history_text.insert("1.0", header)
+            self.history_text.insert("end", "-"*70 + "\n")
+            for pw, entropy, strength, created in rows:
+                display_pw = pw if len(pw) <= 25 else pw[:22]+"..."
+                self.history_text.insert("end", f"{display_pw:<30} {entropy:>6.1f}   {strength:<12} {created[:19]:<20}\n")
+
+    def _clear_history(self):
+        if messagebox.askyesno("Clear History", "Are you sure you want to delete all saved passwords?"):
+            clear_history()
+            self._refresh_history()
+
+    # ---------- SETTINGS TAB ----------
+    def _build_settings_tab(self):
+        tab = self.tab_settings
+        tab.configure(fg_color=RED_BLACK["bg"])
+
+        frame = ctk.CTkFrame(tab, corner_radius=8, fg_color=RED_BLACK["frame"],
+                            border_width=1, border_color=RED_BLACK["border"])
+        frame.pack(fill="x", pady=(10,8), padx=16)
+
+        ctk.CTkLabel(frame, text="Default Length:", font=ctk.CTkFont(size=13, family="Consolas"),
+                     text_color=RED_BLACK["fg"]).grid(row=0, column=0, sticky="w", pady=8, padx=8)
+        self.settings_length_entry = ctk.CTkEntry(frame, width=70, fg_color="#000000",
+                                                  border_color=RED_BLACK["border"], corner_radius=6,
+                                                  text_color=RED_BLACK["fg"], font=ctk.CTkFont(family="Consolas"))
+        self.settings_length_entry.insert(0, self.settings.get("default_length", "20"))
+        self.settings_length_entry.grid(row=0, column=1, sticky="w", pady=8, padx=8)
+
+        ctk.CTkLabel(frame, text="Default Word Count:", font=ctk.CTkFont(size=13, family="Consolas"),
+                     text_color=RED_BLACK["fg"]).grid(row=1, column=0, sticky="w", pady=8, padx=8)
+        self.settings_wordcount_entry = ctk.CTkEntry(frame, width=70, fg_color="#000000",
+                                                     border_color=RED_BLACK["border"], corner_radius=6,
+                                                     text_color=RED_BLACK["fg"], font=ctk.CTkFont(family="Consolas"))
+        self.settings_wordcount_entry.insert(0, self.settings.get("default_word_count", "5"))
+        self.settings_wordcount_entry.grid(row=1, column=1, sticky="w", pady=8, padx=8)
+
+        ctk.CTkLabel(frame, text="Default Separator:", font=ctk.CTkFont(size=13, family="Consolas"),
+                     text_color=RED_BLACK["fg"]).grid(row=2, column=0, sticky="w", pady=8, padx=8)
+        self.settings_separator_menu = ctk.CTkOptionMenu(frame, values=["-", "_", ".", " "],
+                                                         fg_color="#000000", button_color=RED_BLACK["frame"],
+                                                         button_hover_color=RED_BLACK["accent"],
+                                                         text_color=RED_BLACK["fg"], font=ctk.CTkFont(family="Consolas"))
+        self.settings_separator_menu.set(self.settings.get("default_separator", "-"))
+        self.settings_separator_menu.grid(row=2, column=1, sticky="w", pady=8, padx=8)
+
+        self.settings_capitalize = ctk.BooleanVar(value=self.settings.get("default_capitalize") == "True")
+        ctk.CTkCheckBox(frame, text="Capitalize by default", variable=self.settings_capitalize,
+                        fg_color=RED_BLACK["accent"], hover_color=RED_BLACK["accent_hover"],
+                        text_color=RED_BLACK["fg"], font=ctk.CTkFont(family="Consolas"),
+                        checkbox_width=16, checkbox_height=16).grid(row=3, column=0, columnspan=2, sticky="w", pady=8, padx=8)
+
+        self.settings_add_number = ctk.BooleanVar(value=self.settings.get("default_add_number") == "True")
+        ctk.CTkCheckBox(frame, text="Add number by default", variable=self.settings_add_number,
+                        fg_color=RED_BLACK["accent"], hover_color=RED_BLACK["accent_hover"],
+                        text_color=RED_BLACK["fg"], font=ctk.CTkFont(family="Consolas"),
+                        checkbox_width=16, checkbox_height=16).grid(row=4, column=0, columnspan=2, sticky="w", pady=8, padx=8)
+
+        self.settings_avoid_seq = ctk.BooleanVar(value=self.settings.get("default_avoid_sequential") == "True")
+        ctk.CTkCheckBox(frame, text="Avoid sequential by default", variable=self.settings_avoid_seq,
+                        fg_color=RED_BLACK["accent"], hover_color=RED_BLACK["accent_hover"],
+                        text_color=RED_BLACK["fg"], font=ctk.CTkFont(family="Consolas"),
+                        checkbox_width=16, checkbox_height=16).grid(row=5, column=0, columnspan=2, sticky="w", pady=8, padx=8)
+
+        self.settings_no_repeat = ctk.BooleanVar(value=self.settings.get("default_no_repeat") == "True")
+        ctk.CTkCheckBox(frame, text="No repeat by default", variable=self.settings_no_repeat,
+                        fg_color=RED_BLACK["accent"], hover_color=RED_BLACK["accent_hover"],
+                        text_color=RED_BLACK["fg"], font=ctk.CTkFont(family="Consolas"),
+                        checkbox_width=16, checkbox_height=16).grid(row=6, column=0, columnspan=2, sticky="w", pady=8, padx=8)
+
+        ctk.CTkButton(frame, text="💾 Save Settings", height=38, corner_radius=8,
+                     fg_color=RED_BLACK["accent"], hover_color=RED_BLACK["accent_hover"],
+                     text_color="#000000", font=ctk.CTkFont(family="Consolas", weight="bold"),
+                     command=self._save_settings).grid(row=7, column=0, columnspan=2, pady=16)
+
+        wl_frame = ctk.CTkFrame(tab, corner_radius=8, fg_color=RED_BLACK["frame"],
+                               border_width=1, border_color=RED_BLACK["border"])
+        wl_frame.pack(fill="x", pady=(10,8), padx=16)
+
+        ctk.CTkLabel(wl_frame, text="Custom Wordlist (one word per line):", font=ctk.CTkFont(size=13, family="Consolas", weight="bold"),
+                     text_color=RED_BLACK["fg"]).pack(anchor="w", padx=16, pady=(14,6))
+        ctk.CTkButton(wl_frame, text="📂 Load Wordlist", height=34, corner_radius=6,
+                     fg_color=RED_BLACK["fg_dim"], hover_color=RED_BLACK["accent"],
+                     text_color="#000000", font=ctk.CTkFont(family="Consolas"),
+                     command=self._load_wordlist).pack(anchor="w", padx=16, pady=(0,14))
+        self.wordlist_status = ctk.CTkLabel(wl_frame, text=f"Current wordlist size: {len(PasswordEngine.get_wordlist())} words",
+                                            font=ctk.CTkFont(size=11, family="Consolas"), text_color=RED_BLACK["fg_dim"])
+        self.wordlist_status.pack(anchor="w", padx=16, pady=(0,14))
+
+    def _save_settings(self):
+        try:
+            length = int(self.settings_length_entry.get())
+            wordcount = int(self.settings_wordcount_entry.get())
+            if length < 4 or wordcount < 3:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror("Invalid", "Length must be >=4, word count >=3.")
+            return
+
+        self._save_setting("default_length", length)
+        self._save_setting("default_word_count", wordcount)
+        self._save_setting("default_separator", self.settings_separator_menu.get())
+        self._save_setting("default_capitalize", self.settings_capitalize.get())
+        self._save_setting("default_add_number", self.settings_add_number.get())
+        self._save_setting("default_avoid_sequential", self.settings_avoid_seq.get())
+        self._save_setting("default_no_repeat", self.settings_no_repeat.get())
+
+        self.length_slider.set(length)
+        self.word_count_slider.set(wordcount)
+        self.separator_menu.set(self.settings_separator_menu.get())
+        self.var_capitalize.set(self.settings_capitalize.get())
+        self.var_add_number.set(self.settings_add_number.get())
+        self.var_avoid_sequential.set(self.settings_avoid_seq.get())
+        self.var_no_repeat.set(self.settings_no_repeat.get())
+
+        messagebox.showinfo("Settings", "Settings saved successfully.")
+
+    def _load_wordlist(self):
+        filepath = filedialog.askopenfilename(
+            title="Select wordlist file",
+            filetypes=[("Text files", "*.txt"), ("All files", "*.*")]
+        )
+        if not filepath:
+            return
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                words = [line.strip() for line in f if line.strip()]
+            if len(words) < 100:
+                messagebox.showwarning("Small wordlist", "Wordlist should have at least 100 words for decent entropy.")
+            PasswordEngine.set_wordlist(words)
+            self.wordlist_status.configure(text=f"Current wordlist size: {len(words)} words")
+            messagebox.showinfo("Wordlist loaded", f"Loaded {len(words)} words.")
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to load wordlist: {e}")
+
+    # ---------- UTILITIES ----------
+    def _copy(self, text, button):
+        if not text:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        original = button.cget("text")
+        button.configure(text="✓ Copied!")
+        self.after(1200, lambda: button.configure(text=original))
+
+    def _build_footer(self):
+        ctk.CTkLabel(
+            self, text="  [ DecodeLabs 2026 | Powered by Python `secrets` & HIBP ]",
+            font=ctk.CTkFont(size=10, family="Consolas"), text_color=RED_BLACK["fg_dim"]
+        ).pack(pady=(0,12))
+
+
+if __name__ == "__main__":
+    app = PasswordSuiteApp()
+    app.mainloop()
